@@ -1,0 +1,29 @@
+[package]
+name = "telemount"
+version = "0.1.0"
+edition = "2024"
+description = "Use private Telegram groups as disks: upload, back up, or mount them"
+license = "MIT"
+repository = "https://github.com/VenTheZone/telemount"
+
+[dependencies]
+futures-util = "0.3.34"
+grammers-client = "0.12.0"
+grammers-mtsender = "0.12.0"
+grammers-session = "0.12.0"
+mime_guess = "2.0.5"
+rpassword = "8.0.0"
+tokio = { version = "1.55.1", features = ["rt", "macros", "fs", "io-util", "time", "signal", "sync", "process"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+fuser = { version = "0.23.0", default-features = false }
+nix = { version = "0.32", default-features = false, features = ["fs"] }
+
+[profile.release]
+lto = true
+strip = true
+codegen-units = 1
+
+[features]
+# Fake files instead of Telegram, for testing the mount in a virtual machine.
+offline-test = []

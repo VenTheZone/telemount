@@ -1,0 +1,74 @@
+name: test
+
+on:
+  push:
+    branches: [main, test]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, target: x86_64-unknown-linux-musl, python: python3 }
+          - { os: windows-latest, target: x86_64-pc-windows-msvc, python: python }
+          - { os: macos-latest, target: aarch64-apple-darwin, python: python3 }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    env:
+      TARGET: ${{ matrix.target }}
+      PYTHONUTF8: "1"
+      # Windows: do not need the Visual C++ runtime on the user's PC.
+      RUSTFLAGS: ${{ matrix.os == 'windows-latest' && '-C target-feature=+crt-static' || '' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Tools
+        run: |
+          rustup update stable --no-self-update
+          rustup default stable
+          rustup target add "$TARGET"
+          if [ "$RUNNER_OS" = Linux ]; then sudo apt-get update -q && sudo apt-get install -yq musl-tools; fi
+      - name: Unit tests
+        run: cargo test --locked --target "$TARGET"
+      - name: Commands against a fake Telegram
+        run: |
+          cargo build --locked --release --features offline-test --target "$TARGET" --target-dir target/fake
+          ${{ matrix.python }} tests/smoke.py "target/fake/$TARGET/release/telemount"
+      - name: Build and pack
+        run: |
+          cargo build --locked --release --target "$TARGET"
+          name="telemount-$TARGET"
+          mkdir -p "out/$name" dist
+          cp README.md LICENSE "out/$name/"
+          if [ "$RUNNER_OS" = Windows ]; then
+            cp "target/$TARGET/release/telemount.exe" "out/$name/"
+            (cd out && 7z a "../dist/$name.zip" "$name")
+          else
+            cp "target/$TARGET/release/telemount" "out/$name/"
+            tar -C out -czf "dist/$name.tar.gz" "$name"
+          fi
+      - name: Start the packed program and reach Telegram
+        run: |
+          mkdir fresh && cd fresh
+          if [ "$RUNNER_OS" = Windows ]; then 7z x ../dist/*.zip; else tar -xzf ../dist/*.tar.gz; fi
+          export XDG_DATA_HOME="$PWD/data" LOCALAPPDATA="$PWD/data"
+          ./telemount-*/telemount help
+          # Not signed in, but this answer comes from Telegram's server.
+          TG_ID=1 ./telemount-*/telemount disks 2>&1 | tee answer || true
+          grep -q "not signed in" answer
+          test -s data/telemount/account.session
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: telemount-${{ matrix.target }}
+          path: dist/*
+          if-no-files-found: error
